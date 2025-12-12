@@ -1,0 +1,825 @@
+openapi: 3.0.0
+info:
+  title: Workflow System API
+  version: 1.0.0
+  description: |
+    Complete API documentation for the Workflow System.
+    
+    This system handles customer service/product requests through a multi-stage workflow:
+    - Marketing → Contract → Technical
+    
+    Features:
+    - Customer request submission (no login required)
+    - Dynamic product-based forms
+    - First come, first served request assignment
+    - Real-time notifications via WebSocket
+    - Role-based dashboards
+    - Complete audit logging
+    
+  contact:
+    name: API Support
+    email: support@workflowsystem.com
+
+servers:
+  - url: http://localhost:3000/api
+    description: Development server
+  - url: https://api.workflowsystem.com/api
+    description: Production server
+
+tags:
+  - name: Authentication
+    description: User authentication and registration
+  - name: Customer
+    description: Customer-facing endpoints (public)
+  - name: Products
+    description: Product management
+  - name: Workflow
+    description: Workflow operations (Marketing, Contract, Technical)
+  - name: Admin
+    description: Admin operations (user management, reports)
+  - name: Notifications
+    description: Notification management
+  - name: Dashboard
+    description: Dashboard data for different roles
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  
+  schemas:
+    User:
+      type: object
+      properties:
+        _id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+          enum: [super_admin, marketing_admin, marketing_staff, contract_admin, contract_staff, technical_admin, technical_staff]
+        department:
+          type: string
+          enum: [marketing, contract, technical]
+        isActive:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+    
+    Product:
+      type: object
+      properties:
+        _id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        formFields:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              label:
+                type: string
+              type:
+                type: string
+                enum: [text, number, dropdown, checkbox, multiselect, textarea]
+              options:
+                type: array
+                items:
+                  type: string
+              required:
+                type: boolean
+              placeholder:
+                type: string
+              order:
+                type: number
+        isActive:
+          type: boolean
+    
+    Request:
+      type: object
+      properties:
+        _id:
+          type: string
+        requestId:
+          type: string
+        product:
+          $ref: '#/components/schemas/Product'
+        customerName:
+          type: string
+        customerEmail:
+          type: string
+        formData:
+          type: object
+        status:
+          type: string
+          enum: [submitted, marketing_approved, marketing_rejected, contract_approved, contract_rejected, technical_completed, technical_rejected]
+        currentStage:
+          type: string
+          enum: [marketing, contract, technical, completed]
+        assignedMarketingStaff:
+          $ref: '#/components/schemas/User'
+        assignedContractStaff:
+          $ref: '#/components/schemas/User'
+        assignedTechnicalStaff:
+          $ref: '#/components/schemas/User'
+        submittedAt:
+          type: string
+          format: date-time
+    
+    Notification:
+      type: object
+      properties:
+        _id:
+          type: string
+        type:
+          type: string
+          enum: [new_request, request_approved, request_rejected, request_completed, request_assigned]
+        title:
+          type: string
+        message:
+          type: string
+        isRead:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+    
+    Error:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+    
+    Success:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+
+security:
+  - bearerAuth: []
+
+paths:
+  /auth/login:
+    post:
+      tags: [Authentication]
+      summary: Login user
+      description: Authenticate user and get JWT token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  token:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/User'
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /auth/register:
+    post:
+      tags: [Authentication]
+      summary: Register new user
+      description: Create a new user account (Admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password, role]
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                role:
+                  type: string
+                  enum: [marketing_admin, marketing_staff, contract_admin, contract_staff, technical_admin, technical_staff]
+                department:
+                  type: string
+                  enum: [marketing, contract, technical]
+      responses:
+        '201':
+          description: User created successfully
+        '400':
+          description: Bad request
+        '403':
+          description: Forbidden
+
+  /auth/me:
+    get:
+      tags: [Authentication]
+      summary: Get current user
+      description: Get authenticated user information
+      responses:
+        '200':
+          description: User information
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/User'
+
+  /customer/submit:
+    post:
+      tags: [Customer]
+      summary: Submit customer request
+      description: Submit a new request (public endpoint, no authentication required)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [productId, customerName, customerEmail, formData]
+              properties:
+                productId:
+                  type: string
+                customerName:
+                  type: string
+                customerEmail:
+                  type: string
+                  format: email
+                formData:
+                  type: object
+      responses:
+        '201':
+          description: Request submitted successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      requestId:
+                        type: string
+                      message:
+                        type: string
+
+  /customer/request/{requestId}:
+    get:
+      tags: [Customer]
+      summary: Get request status
+      description: Get request status by request ID (public endpoint)
+      security: []
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Request details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Request'
+
+  /products:
+    get:
+      tags: [Products]
+      summary: Get all products
+      description: Get list of all active products (public)
+      security: []
+      responses:
+        '200':
+          description: List of products
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  count:
+                    type: number
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Product'
+    
+    post:
+      tags: [Products]
+      summary: Create product
+      description: Create a new product (Super Admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                formFields:
+                  type: array
+                  items:
+                    type: object
+      responses:
+        '201':
+          description: Product created
+
+  /products/{id}:
+    get:
+      tags: [Products]
+      summary: Get single product
+      description: Get product by ID
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Product details
+    
+    put:
+      tags: [Products]
+      summary: Update product
+      description: Update product (Super Admin only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Product updated
+    
+    delete:
+      tags: [Products]
+      summary: Delete product
+      description: Delete product (Super Admin only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Product deleted
+
+  /products/{id}/assign-staff:
+    put:
+      tags: [Products]
+      summary: Assign staff to product
+      description: Assign staff members to a product (Admin only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [staffType, staffIds]
+              properties:
+                staffType:
+                  type: string
+                  enum: [marketing, contract, technical]
+                staffIds:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Staff assigned successfully
+
+  /workflow/requests:
+    get:
+      tags: [Workflow]
+      summary: Get requests
+      description: Get requests for current user's department
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: stage
+          in: query
+          schema:
+            type: string
+        - name: availableOnly
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: List of requests
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  count:
+                    type: number
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Request'
+
+  /workflow/requests/{id}:
+    get:
+      tags: [Workflow]
+      summary: Get single request
+      description: Get request details
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Request details
+
+  /workflow/claim/{id}:
+    post:
+      tags: [Workflow]
+      summary: Claim request
+      description: Claim an available request (first come first served)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Request claimed successfully
+        '400':
+          description: Request already claimed
+
+  /workflow/marketing/{id}:
+    put:
+      tags: [Workflow]
+      summary: Marketing decision
+      description: Approve or reject request (Marketing Staff/Admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [approved, rejected]
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Decision recorded
+
+  /workflow/contract/{id}:
+    put:
+      tags: [Workflow]
+      summary: Contract decision
+      description: Approve or reject request (Contract Staff/Admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [approved, rejected]
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Decision recorded
+
+  /workflow/technical/{id}:
+    put:
+      tags: [Workflow]
+      summary: Technical decision
+      description: Complete or reject request (Technical Staff/Admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [completed, rejected]
+                reason:
+                  type: string
+                deliverables:
+                  type: string
+      responses:
+        '200':
+          description: Decision recorded
+
+  /admin/users:
+    get:
+      tags: [Admin]
+      summary: Get all users
+      description: Get list of users (Admin only)
+      parameters:
+        - name: role
+          in: query
+          schema:
+            type: string
+        - name: department
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of users
+
+  /admin/audit-logs:
+    get:
+      tags: [Admin]
+      summary: Get audit logs
+      description: Get system audit logs (Super Admin only)
+      parameters:
+        - name: entityType
+          in: query
+          schema:
+            type: string
+        - name: startDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: endDate
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Audit logs
+
+  /admin/reports:
+    get:
+      tags: [Admin]
+      summary: Get reports
+      description: Get system reports and statistics (Super Admin only)
+      parameters:
+        - name: productId
+          in: query
+          schema:
+            type: string
+        - name: startDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: endDate
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Reports data
+
+  /notifications:
+    get:
+      tags: [Notifications]
+      summary: Get notifications
+      description: Get user notifications
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: number
+        - name: unreadOnly
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: List of notifications
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  count:
+                    type: number
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Notification'
+
+  /notifications/unread-count:
+    get:
+      tags: [Notifications]
+      summary: Get unread count
+      description: Get count of unread notifications
+      responses:
+        '200':
+          description: Unread count
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  count:
+                    type: number
+
+  /notifications/{id}/read:
+    put:
+      tags: [Notifications]
+      summary: Mark notification as read
+      description: Mark a notification as read
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Notification marked as read
+
+  /notifications/read-all:
+    put:
+      tags: [Notifications]
+      summary: Mark all as read
+      description: Mark all notifications as read
+      responses:
+        '200':
+          description: All notifications marked as read
+
+  /dashboard/super-admin:
+    get:
+      tags: [Dashboard]
+      summary: Super Admin Dashboard
+      description: Get dashboard data for Super Admin
+      parameters:
+        - name: startDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: endDate
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Dashboard data
+
+  /dashboard/admin:
+    get:
+      tags: [Dashboard]
+      summary: Admin Dashboard
+      description: Get dashboard data for Admin (Marketing/Contract/Technical)
+      parameters:
+        - name: startDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: endDate
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Dashboard data
+
+  /dashboard/staff:
+    get:
+      tags: [Dashboard]
+      summary: Staff Dashboard
+      description: Get dashboard data for Staff (Marketing/Contract/Technical)
+      parameters:
+        - name: startDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: endDate
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Dashboard data
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
